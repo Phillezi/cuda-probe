@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cuda-probe</title>
+<style>
+:root{
+  color-scheme:dark;
+  --primary:#008be0;--primary-light:#47b9ff;--primary-dark:#0065a3;
+  --secondary:#00cde9;
+  --success:#54d62c;--success-light:#aaf27f;
+  --warning:#ffc107;
+  --error:#ff4842;--error-light:#ffa48d;
+  --bg:#161c24;--paper:#212b36;--ink:#f9fafb;--text-secondary:#dfe3e8;
+  --muted:#919eab;--line:rgba(145,158,171,.24);--hover:rgba(145,158,171,.08);
+}
+*{box-sizing:border-box}
+html,body{min-height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:13px/1.45 "Roboto","Helvetica Neue",Arial,ui-sans-serif,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#454f5b;border-radius:8px;border:2px solid var(--bg)}
+header{display:flex;align-items:center;gap:12px;padding:10px 22px;position:sticky;top:0;z-index:5;
+  background:linear-gradient(135deg,var(--primary-dark),var(--primary));
+  box-shadow:0 2px 8px rgba(0,0,0,.35)}
+h1{font-size:17px;margin:0;font-weight:600;color:#fff;white-space:nowrap}
+.badge{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
+  padding:2px 10px;border-radius:16px;background:rgba(84,214,44,.18);color:var(--success-light);white-space:nowrap}
+.badge.fail{background:rgba(255,72,66,.18);color:var(--error-light)}
+#summary{color:rgba(255,255,255,.82);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.muted{color:var(--muted);font-size:11px;white-space:nowrap}
+header .spacer{flex:1}
+header a{color:#fff;text-decoration:none;font-size:12px;font-weight:500;padding:3px 7px;border-radius:4px}
+header a:hover{background:rgba(255,255,255,.12)}
+main{padding:16px 22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));
+  gap:14px;align-items:start;max-width:1500px;margin:0 auto}
+.card{background:var(--paper);border:1px solid rgba(255,255,255,.06);border-radius:8px;
+  padding:14px 18px;box-shadow:0 2px 10px rgba(0,0,0,.28)}
+.card h2{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);
+  margin:0 0 10px;font-weight:700}
+.card.wide{grid-column:1/-1}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.stat{background:rgba(145,158,171,.06);border-radius:6px;padding:8px 10px;min-width:0}
+.stat .k{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.stat .v{display:block;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:5px 16px}
+.grid dt{color:var(--text-secondary)}
+.grid dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;
+  letter-spacing:.08em;padding:3px 8px 7px 0;border-bottom:1px solid var(--line)}
+td{padding:5px 8px 5px 0;border-bottom:1px solid rgba(145,158,171,.12);vertical-align:top}
+tbody tr:hover{background:var(--hover)}
+tr:last-child td{border-bottom:0}
+.ok{color:var(--success);font-weight:600}.fail{color:var(--error);font-weight:600}
+.warn{color:var(--warning);font-weight:600}
+.verdict{background:rgba(0,139,224,.10);border-left:3px solid var(--primary);
+  padding:10px 12px;border-radius:4px;color:var(--text-secondary);margin-bottom:8px}
+ul{margin:0;padding-left:18px}li{margin:3px 0}
+details{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+summary{cursor:pointer;color:var(--muted);font-size:11px;text-transform:uppercase;
+  letter-spacing:.08em;font-weight:700;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"+ ";color:var(--primary-light)}
+details[open] summary:before{content:"- "}
+details .body{padding-top:8px}
+footer{padding:12px 22px 22px;color:var(--muted);font-size:11px;text-align:center}
+a{color:var(--primary-light)}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+</style>
+</head>
+<body>
+<header>
+  <h1>cuda-probe</h1>
+  <span id="badge" class="badge">loading</span>
+  <span id="summary"></span>
+  <span class="spacer"></span>
+  <span id="updated" class="muted"></span>
+  <a href="/json">json</a><a href="/metrics">metrics</a>
+</header>
+<main id="app"></main>
+<footer>auto-refresh 5s | <span class="code">/json</span> | <span class="code">/metrics</span> | <span class="code">/healthz</span></footer>
+<script>
+const app = document.getElementById('app');
+const badge = document.getElementById('badge');
+const num = (v, d=1) => (v==null ? 'n/a' : Number(v).toFixed(d));
+const yes = v => v==null ? 'n/a' : (v ? 'yes' : 'no');
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = String(text);
+  return n;
+}
+function card(title, wide) {
+  const c = el('section', 'card' + (wide ? ' wide' : ''));
+  if (title) c.appendChild(el('h2', null, title));
+  return c;
+}
+function stat(k, v, cls) {
+  const s = el('div', 'stat');
+  s.appendChild(el('span', 'k', k));
+  s.appendChild(el('span', 'v' + (cls ? ' ' + cls : ''), v));
+  return s;
+}
+function grid(pairs) {
+  const dl = el('dl', 'grid');
+  for (const [k, v] of pairs) { dl.appendChild(el('dt', null, k)); dl.appendChild(el('dd', null, v)); }
+  return dl;
+}
+function table(heads, rows) {
+  const t = el('table');
+  const thead = el('thead'), tr = el('tr');
+  heads.forEach(h => tr.appendChild(el('th', null, h)));
+  thead.appendChild(tr); t.appendChild(thead);
+  const tb = el('tbody');
+  rows.forEach(r => {
+    const row = el('tr');
+    r.forEach((v, i) => {
+      const td = el('td', i === 0 ? 'code' : null);
+      if (v instanceof Node) td.appendChild(v); else td.textContent = String(v);
+      row.appendChild(td);
+    });
+    tb.appendChild(row);
+  });
+  t.appendChild(tb);
+  return t;
+}
+function list(items, cls) {
+  const ul = el('ul');
+  items.forEach(x => ul.appendChild(el('li', cls || null, x)));
+  return ul;
+}
+function details(parent, label) {
+  const d = el('details');
+  d.appendChild(el('summary', null, label));
+  const body = el('div', 'body');
+  d.appendChild(body);
+  parent.appendChild(d);
+  return body;
+}
+
+function render(d) {
+  app.replaceChildren();
+  const ok = d.status === 'pass';
+  badge.textContent = d.status;
+  badge.className = 'badge ' + (ok ? '' : 'fail');
+  const gpu = d.devices[0] ? d.devices[0].name : 'no GPU';
+  document.getElementById('summary').textContent =
+    gpu + ' | uid ' + d.client.uid + ' | CUDA ' + d.driver.version +
+    ' | MPS ' + (d.mps.server_uid != null ? 'uid ' + d.mps.server_uid : yes(d.mps.control_found)) +
+    ' | exit ' + d.exit_code;
+
+  // At a glance
+  const top = card(null, true);
+  const stats = el('div', 'stats');
+  stats.appendChild(stat('status', d.status, ok ? 'ok' : 'fail'));
+  stats.appendChild(stat('GPU', gpu));
+  stats.appendChild(stat('MPS', d.mps.server_uid != null ? 'uid ' + d.mps.server_uid : yes(d.mps.control_found)));
+  stats.appendChild(stat('cuInit', d.driver.init_ms + ' ms'));
+  stats.appendChild(stat('kernel', num(d.metrics.kernel_ms, 3) + ' ms'));
+  const first = d.nvml && d.nvml.length ? d.nvml[0] : null;
+  stats.appendChild(stat('temp', first && first.temperature_c != null ? first.temperature_c + ' C' : 'n/a'));
+  stats.appendChild(stat('power', first && first.power_w != null ? num(first.power_w) + ' W' : 'n/a'));
+  stats.appendChild(stat('polls', d.service ? d.service.polls : 'n/a'));
+  top.appendChild(stats);
+  app.appendChild(top);
+
+  // MPS first: it is the usual failure mode
+  const m = d.mps;
+  const mps = card('MPS', true);
+  mps.appendChild(el('div', 'verdict', m.verdict));
+  mps.appendChild(grid([
+    ['pipe', m.pipe_directory + ' owner ' + m.pipe_uid + ':' + m.pipe_gid + ' mode ' + m.pipe_mode],
+    ['writable', yes(m.pipe_writable) + ' | control socket ' + yes(m.control_found) +
+      (m.control_uid != null ? ' (uid ' + m.control_uid + ')' : '')],
+    ['server', m.server_uid != null ? m.server_uid + ' (' + (m.server_username || '?') + ')' : 'unknown'],
+    ['uid match', yes(m.uid_match) + ' | multiuser ' + m.multiuser],
+    ['env', d.environment.CUDA_MPS_PIPE_DIRECTORY],
+  ]));
+  if (m.sockets.length) {
+    const b = details(mps, 'sockets (' + m.sockets.length + ')');
+    b.appendChild(table(['name', 'uid', 'mode'], m.sockets.map(s => [s.name, s.uid, s.mode])));
+  }
+  if (m.processes.length) {
+    const b = details(mps, 'processes (' + m.processes.length + ')');
+    b.appendChild(table(['pid', 'uid', 'name', 'multiuser'],
+      m.processes.map(p => [p.pid, p.uid, p.name, yes(p.multiuser)])));
+  }
+  app.appendChild(mps);
+
+  // Issues are more important than raw data
+  if (d.errors.length || (d.warnings && d.warnings.length)) {
+    const issues = card('Issues');
+    if (d.errors.length) issues.appendChild(list(d.errors.map(e => e.stage + ': ' + e.name + ' - ' + e.message), 'fail'));
+    if (d.warnings && d.warnings.length) issues.appendChild(list(d.warnings, 'warn'));
+    app.appendChild(issues);
+  }
+
+  const dev = card('Devices');
+  dev.appendChild(table(['#', 'name', 'CC', 'VRAM', 'mode', 'MPS'], d.devices.map(x => [
+    x.ordinal, x.name, x.cc, x.memory_mb + ' MB', x.compute_mode,
+    x.mps_enabled == null ? 'n/a' : yes(x.mps_enabled),
+  ])));
+  app.appendChild(dev);
+
+  const perf = card('Performance');
+  perf.appendChild(grid([
+    ['host -> device', num(d.metrics.h2d_mbps) + ' MB/s'],
+    ['device -> host', num(d.metrics.d2h_mbps) + ' MB/s'],
+    ['kernel', num(d.metrics.kernel_ms, 3) + ' ms at ' + num(d.metrics.kernel_gelem_s, 2) + ' Gelem/s'],
+    ['uptime', d.service ? num(d.service.uptime_s) + ' s' : 'n/a'],
+  ]));
+  if (d.nvml && d.nvml.length) {
+    const b = details(perf, 'nvml per GPU (' + d.nvml.length + ')');
+    b.appendChild(table(['#', 'name', 'temp', 'power', 'gpu util', 'VRAM used'], d.nvml.map(n => [
+      n.index, n.name, n.temperature_c != null ? n.temperature_c + ' C' : 'n/a',
+      n.power_w != null ? num(n.power_w) + ' W' : 'n/a',
+      n.gpu_util_pct != null ? n.gpu_util_pct + '%' : 'n/a',
+      n.memory_used_mb != null ? n.memory_used_mb + ' / ' + n.memory_total_mb + ' MB' : 'n/a',
+    ])));
+  }
+  app.appendChild(perf);
+
+  const stages = card('Stages');
+  stages.appendChild(table(['stage', 'result', 'ms'], d.stages.map(s => [
+    s.name, s.ok ? el('span', 'ok', 'OK') : el('span', 'fail', 'FAIL'), s.ms,
+  ])));
+  app.appendChild(stages);
+
+  const misc = card(null, true);
+  const e = details(misc, 'environment');
+  e.appendChild(grid(Object.entries(d.environment).map(([k, v]) => [k, v])));
+  const n = details(misc, 'device nodes (' + d.device_nodes.length + ')');
+  n.appendChild(table(['path', 'owner', 'mode', 'state'], d.device_nodes.map(x => [
+    x.path, x.uid, x.mode, x.exists ? (x.accessible ? 'ok' : 'no access') : 'missing',
+  ])));
+  app.appendChild(misc);
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/json', { cache: 'no-store' });
+    render(await r.json());
+    document.getElementById('updated').textContent = new Date().toLocaleTimeString();
+  } catch (err) {
+    badge.textContent = 'error';
+    badge.className = 'badge fail';
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
